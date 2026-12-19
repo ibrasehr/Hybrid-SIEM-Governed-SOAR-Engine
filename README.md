@@ -1,179 +1,257 @@
-# hybrid-siem-soar-engine
-Python-based next-gen SIEM/SOAR platform featuring hybrid ML correlation, UEBA insider threat detection, governed automated response with transactional rollback, and explainable AI traces.
+# Hybrid SIEM & Governed SOAR Engine
 
-## Correlation Engine & Offline Pipeline
+An AI-driven Security Information and Event Management (SIEM) and Security Orchestration, Automation, and Response (SOAR) platform for SOC analysts and security engineers. It combines supervised Random Forest detection, behavioral rule tracing, UEBA insider threat scoring, and a governed 4-tier automated response engine with transactional rollback.
 
-The correlation module combines a Random Forest classifier with behavioral rule tracing, target leakage protection, threshold sweeping, drift testing, and schema-validated JSON alert generation.
+![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)
+![scikit-learn](https://img.shields.io/badge/scikit--learn-Random%20Forest-F7931E?logo=scikit-learn&logoColor=white)
+![Streamlit](https://img.shields.io/badge/Streamlit-%3E%3D1.49.0-FF4B4B?logo=streamlit&logoColor=white)
+![JSON Schema](https://img.shields.io/badge/Schema-Draft--07-000000?logo=json&logoColor=white)
+![Tests](https://img.shields.io/badge/Tests-104%20passing-2ea44f)
+
+---
+
+## Table of Contents
+
+- [Architecture Overview](#architecture-overview)
+- [Key Features](#key-features)
+- [Getting Started](#getting-started)
+- [Usage & Examples](#usage--examples)
+- [Project Structure](#project-structure)
+- [SOAR Decision Policy & Safety Guardrails](#soar-decision-policy--safety-guardrails)
+- [Benchmark Results](#benchmark-results)
+- [Known Limitations](#known-limitations)
+- [Contributing & License](#contributing--license)
+
+---
+
+## Architecture Overview
+
+```mermaid
+flowchart LR
+    A["Telemetry Ingestion\n(UNSW-NB15 Flows & CERT Logs)"] --> B["Network Correlation\ncorrelation_engine.py"]
+    A --> C["Insider Threat / UEBA\ninsider_threat_engine.py"]
+    B -->|"schema.json validated"| D["SOAR Adapters\nresponse_engine/adapters.py"]
+    C -->|"source='insider_threat'"| D
+    D --> E["Governed Decision Engine\nresponse_engine/engine.py"]
+    E -->|"BDI Gate & Allow-List"| F["Transactional Rollback Ledger\nresponse_engine/ledger.py"]
+    E --> G["Streamlit SOC Dashboard\ndashboard/app.py"]
+    F --> G
+```
+
+> **[Screenshot Placeholder — SOC Dashboard Home]**
+> `<!-- TODO: Capture and embed a screenshot or GIF of dashboard/app.py showing the live decision log, analyst queue, and rollback ledger -->`
+
+---
+
+## Key Features
+
+- **Hybrid Network Correlation (`correlation_engine.py`):** Combines a 100-tree Random Forest classifier with 5 benign-percentile behavioral rules (high packet rate, packet asymmetry, service connection surge, destination density, and short-duration bursts).
+- **Explainable AI Traces (`schema.json`):** Every alert includes `trace.top_features` ranked by `Global RF Importance × |Z-Score vs. Benign Baseline|` and is strictly validated against a closed JSON Schema Draft-07 contract (`additionalProperties: false`).
+- **Target Leakage Protection:** Strips ground-truth and identifier columns (`label`, `id`, `attack_cat`, `family`, `is_attack`, `event_id`) prior to training and inference, verified by unit tests.
+- **Insider Threat / UEBA Detection (`insider_threat_engine.py`):** Aggregates raw user activity logs (`event_id`, `timestamp`, `user`, `event_type`) into 9 behavioral features, scoring anomalies via a pre-trained Random Forest and 5 threshold rules.
+- **Governed 4-Tier SOAR Engine (`response_engine/`):** Routes alerts into `LOG_ONLY`, `REVIEW`, `AUTO_SOFT`, or `AUTO_HARD` using a frozen `Policy` and a closed 4-action catalog (`rate_limit_flow`, `block_flow`, `step_up_mfa`, `suspend_session`).
+- **Business Disruption Index (BDI) Gate:** Computes `criticality (1–5) × severity (2 or 5)` and forces high-confidence actions exceeding `bdi_limit` (`12`) into human review.
+- **Transactional Rollback Ledger (`ledger.py`):** Snapshots prior target state before executing any containment action and raises `StateDrift` if external state changes are detected during `revert()`.
+- **Multi-Page Streamlit SOC Dashboard (`dashboard/`):** Interactive dark-themed UI for reviewing decisions, managing the priority-sorted analyst queue, inspecting correlation benchmarks, and scoring uploaded insider-threat CSVs.
+
+---
+
+## Getting Started
+
+### Prerequisites
+
+- **Python 3.11+**
+- **UNSW-NB15 dataset** (optional, required only for retraining or re-running offline correlation benchmarks; precomputed alerts and results are already included)
+- **Environment variables:** None required. No `.env` file or external API keys are needed to run the engines, dashboard, or test suite.
 
 ### Installation
 
-1. Create and activate a Python virtual environment:
 ```powershell
-python -m venv .venv
-.venv\Scripts\Activate.ps1
-```
+# 1. Clone the repository
+git clone https://github.com/ibrasehr/hybrid-siem-soar-engine.git
+cd hybrid-siem-soar-engine
 
-2. Install dependencies:
-```powershell
+# 2. Create and activate a virtual environment
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+# 3. Install dependencies
 pip install -r requirements.txt
 ```
 
-### Training & Running the Offline Evaluation Pipeline
-
-Run the end-to-end evaluation benchmark (multi-seed threshold sweep, speed benchmark, and leave-one-family-out drift test):
-
-```powershell
-.\.venv\Scripts\python.exe correlation_pipeline.py --csv data/UNSW_NB15_training-set.csv --label-col attack_cat --benign Normal
-```
-
-With feature ablation (e.g., dropping synthetic testbed artifacts):
-```powershell
-.\.venv\Scripts\python.exe correlation_pipeline.py --csv data/UNSW_NB15_training-set.csv --label-col attack_cat --benign Normal --ablate sttl,ct_state_ttl,ct_dst_src_ltm
-```
-
-### Running the CorrelationEngine CLI
-
-Train the `CorrelationEngine` and evaluate events to produce schema-validated JSON Lines alerts:
-
-```powershell
-.\.venv\Scripts\python.exe correlation_engine.py --train-csv data/UNSW_NB15_training-set.csv --input-csv data/UNSW_NB15_training-set.csv --threshold 0.5 --out alerts.jsonl
-```
-
-### Running Tests
-
-Execute the automated test suite with pytest:
-```powershell
-.\.venv\Scripts\python.exe -m pytest -v tests/test_engine.py
-```
-
-### Output Files
-
-- `results/threshold_results.csv`: Single-seed threshold sweep metrics (recall, FPR, precision) for both the rule baseline and Random Forest.
-- `results/threshold_multiseed.csv`: Multi-seed threshold sweep metrics reporting mean and standard deviation across seeds.
-- `results/drift_results.csv`: Leave-one-family-out evaluation metrics across unseen attack families.
-- `results/speed_results.csv`: Inference throughput (events/sec) and latency across batch sizes (100, 1,000, 10,000).
-- `results/ablation_*.csv`: Corresponding evaluation outputs when running with `--ablate`.
-- `schema.json`: Formal JSON Schema defining the required structure for incident alerts.
-- `sample_alert.json`: Representative schema-compliant incident alert record with feature importance tracing and fired behavioral rules.
-- `alerts.jsonl`: Line-delimited JSON alerts generated by the `CorrelationEngine` CLI.
-
-### Alert Schema & Field Reference (`alerts.json`)
-
-`alerts.json` contains representative incident alerts formatted according to `schema.json`:
-
-- `incident_id`: Unique identifier string formatted as `INC-` followed by the zero-padded event index.
-- `confidence`: Confidence score representing the Random Forest posterior attack probability rounded to 4 decimals (range 0.0 to 1.0).
-- `contributing_event_ids`: List of integers representing contributing event IDs. Currently contains a single event ID per alert as multi-event incident grouping is not implemented yet.
-- `time_window`: Object containing `start`, `end`, and `basis` fields. Set to `{"start": <id>, "end": <id>, "basis": "row_index"}` because the benchmark dataset lacks absolute timestamps; timestamps are deliberately not fabricated.
-- `trace`: Explainable AI diagnostic trace object:
-  - `model`: Name of the scoring model (`"random_forest"`).
-  - `threshold`: Operating classification threshold (`0.5`).
-  - `rules_fired`: List naming all hand-written behavioral rules that fired for this event (empty list `[]` if none).
-  - `method`: Attribution method identifier (`"importance_x_zscore (heuristic local attribution, not SHAP)"`).
-  - `top_features`: Top 5 contributing features ranked by global Random Forest importance multiplied by the absolute z-score versus benign training traffic. Each item contains `feature`, `importance`, `observed_value`, and `z_score`.
-- `ground_truth_family`: Dataset ground-truth attack category (`attack_cat`), retained strictly for offline evaluation and benchmark analysis (marked `evaluation_only` in `schema.json`).
-
-### Limitations
-
-1. **Benchmark Split**: The evaluation is evaluated using stratified train/test splits on a single benchmark dataset (`UNSW_NB15_training-set.csv`). Real-world enterprise traffic may exhibit time-series dependencies and higher distribution shift.
-2. **Speed Measurement Scope**: The speed benchmark measures model scoring and inference throughput in memory only (`predict_proba`). It does not measure end-to-end network packet capture, stream ingestion, feature computation, or disk persistence overhead.
-3. **Rule Baseline Implementation**: The rule baseline consists of 5 hand-written domain-specific threshold rules fitted to the 99th percentile of benign training traffic, rather than a full stateful Wazuh SIEM engine or its complete production XML ruleset.
-4. **Time Window & Incident Grouping**: The `time_window` is strictly row-index based (`"basis": "row_index"`) due to the absence of packet timestamps in the training set. Incident correlation/grouping across multiple events into a single incident is not implemented.
-
-## SOAR Response Engine & Dashboard
-
-Governed response layer that consumes the correlation engine's alerts (`alerts_full.jsonl` or the `alerts.json` sample) and decides what to do with each one. Code is in `response_engine/`, the UI in `dashboard/`, and the tests in `tests/`.
-
-### Installation
-
-Uses the same virtual environment as above. `pip install -r requirements.txt` already includes the dashboard dependency (`streamlit>=1.49.0`; older versions fail because the dashboard uses `width="stretch"`).
-
-### Decision Tiers
-
-| Tier | Condition | Action |
-|------|-----------|--------|
-| `LOG_ONLY` | confidence < 0.50 (review floor) | Recorded only, nothing executed |
-| `REVIEW` | confidence < auto threshold (0.90), or held by the BDI gate | Analyst queue (capacity-limited, overflow is kept, never dropped) |
-| `AUTO_SOFT` | 0.90 <= confidence < 0.97 | `rate_limit_flow` / `step_up_mfa` |
-| `AUTO_HARD` | confidence >= 0.97 (hard threshold) | `block_flow` / `suspend_session` |
-
-All thresholds, the BDI limit and the queue capacity are set in one validated `Policy` object (`response_engine/policy.py`).
-
-### Safety Mechanisms
-
-- **Business Disruption Index (BDI) gate**: BDI = asset criticality (1-5) x action severity (soft 2, hard 5). An automatic action whose BDI exceeds the limit (default 12) is held for analyst approval even at high confidence.
-- **Fixed action catalog**: only actions listed in `response_engine/catalog.py` can run; anything else raises `UnknownAction`.
-- **Rollback ledger**: every executed action stores the prior state and its exact inverse; reverting verifies the restore and refuses (`StateDrift`) if the target changed in the meantime.
-- **Explanations**: every decision carries a plain-language reason built from the correlation trace (rules fired, top features).
-- **Feedback log**: analyst approvals, rejections and reverts are recorded. `suggest_threshold()` only suggests a value and never applies it.
-- **Fail closed**: a missing, NaN or out-of-range confidence raises an error instead of triggering an action.
-- Decisions never read ground truth; `ground_truth_family` is used only to score results.
-
-### Generating the Evaluation Alerts (held-out split)
-
-`--eval-split` scores only the held-out 30% of events. Pass `--alerts-json` a scratch path, otherwise the committed `alerts.json` is overwritten:
-
-```powershell
-.\.venv\Scripts\python.exe correlation_engine.py --train-csv data/UNSW_NB15_training-set.csv --eval-split --threshold 0.5 --alerts-json scratch/sample.json --alerts-full data/alerts_full.jsonl
-```
-
-### Running the Threshold Sweep
-
-```powershell
-.\.venv\Scripts\python.exe -m response_engine.evaluate data/alerts_full.jsonl
-.\.venv\Scripts\python.exe -m response_engine.evaluate data/alerts_full.jsonl --no-bdi-gate --out results/sweep_no_gate.csv
-```
-
-Results are written to `results/response_threshold_sweep.csv` (auto-response rate, auto precision, false auto-actions, attacks waiting in review, per threshold).
-
-### Running the Dashboard
+### Run the Dashboard
 
 ```powershell
 .\.venv\Scripts\python.exe -m streamlit run dashboard/app.py
 ```
 
-The dashboard loads `data/alerts_full.jsonl` if present, otherwise the `alerts.json` sample (or upload a file in the sidebar). It shows the decision log, analyst review queue, rollback ledger, feedback log and audit export.
+The dashboard automatically loads `data/alerts_full.jsonl` if present, or falls back to the committed `alerts.json` sample (you can also upload alerts via the sidebar).
 
-### Running All Tests
+### Run the Test Suite
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -v tests/
 ```
 
-`tests/test_engine.py` covers the correlation engine; the remaining test files cover the response engine.
+All **104 tests** across 6 test modules verify leakage guards, schema compliance, insider threat scoring, SOAR tier routing, BDI gating, queue overflow handling, and `StateDrift` rollback safety.
 
-### Response Engine Limitations
+---
 
-1. **Simulated actions**: actions change an in-memory state model; no real firewall or identity-provider calls are made.
-2. **No host data**: the alerts carry no host/IP, so actions target the flow itself (`flow-<event_id>`).
-3. **Simulated asset criticality**: criticality is derived from a stable hash of the target (replace it with `AssetRegistry.from_csv(...)` for a real inventory), so BDI figures illustrate the mechanism, not a real environment.
-4. **Biased sample**: `alerts.json` holds 50 highest-confidence plus 50 random alerts. Use `alerts_full.jsonl` for any reported numbers.
-5. **One active containment per target**, and the feedback loop stops at logging plus a threshold suggestion; automatic retraining is future work.
+## Usage & Examples
 
-## Insider Threat Detection Module
+### 1. Correlation Engine CLI
 
-UEBA behavioral anomaly detection module (`insider_threat_engine.py`) combining a pre-trained Random Forest classifier (`models/insider_threat_model.pkl`) with per-user behavioral rule checks on CERT-style activity logs.
-
-### Features & Behavioral Rules
-
-`InsiderThreatEngine.build_features(events)` aggregates raw activity logs (`event_id`, `timestamp`, `user`, `event_type`) per user into 9 features (`total_events`, `http_count`, `device_count`, `email_count`, `logon_count`, `file_count`, `after_hours_count`, `weekend_count`, `active_days`).
-
-`InsiderThreatEngine.predict(events)` emits `source = "insider_threat"` (matching `response_engine/catalog.py` actions `step_up_mfa` / `suspend_session`), Random Forest attack probability (`confidence`), `predicted_label`, and `apply_rules()` flags:
-
-- `High event volume` (`total_events >= 100`)
-- `Excessive web activity` (`http_count >= 100`)
-- `Unusual device usage` (`device_count >= 5`)
-- `Excessive file activity` (`file_count >= 3`)
-- `Unusual after-hours activity` (`after_hours_count > 6`, outside 08:00–18:00)
-
-### Artifacts & Dashboard
-
-- `models/insider_threat_model.pkl` & `models/insider_threat_features.pkl`: Serialized Random Forest classifier and expected feature column list.
-- `data/insider_threat_predictions.csv`: SOAR-compatible prediction table (`id`, `source`, `confidence`, `true_label`) consumable by `response_engine.load_insider_csv()`.
-- `data/insider_threat_alerts.json`: Precomputed alert records rendered on the **Insider Threat** Streamlit page (`dashboard/pages/2_Insider_Threat.py`), which also supports live CSV upload (`event_id`/`id`, `timestamp`, `user`, `event_type`/`file`).
-
-### Running Insider Threat Tests
+Train and score events into schema-validated JSON Lines:
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -v tests/test_insider_threat_engine.py
+.\.venv\Scripts\python.exe correlation_engine.py `
+  --train-csv data/UNSW_NB15_training-set.csv `
+  --input-csv data/UNSW_NB15_training-set.csv `
+  --threshold 0.5 `
+  --out alerts.jsonl
 ```
+
+Generate a 70/30 held-out evaluation split (`alerts_full.jsonl` + 100-alert `alerts.json` sample):
+
+```powershell
+.\.venv\Scripts\python.exe correlation_engine.py `
+  --train-csv data/UNSW_NB15_training-set.csv `
+  --eval-split `
+  --threshold 0.5 `
+  --alerts-json scratch/sample.json `
+  --alerts-full data/alerts_full.jsonl
+```
+
+### 2. Offline Benchmark & Figures
+
+Run multi-seed threshold sweeps, leave-one-family-out drift evaluation, and inference speed benchmarks:
+
+```powershell
+.\.venv\Scripts\python.exe correlation_pipeline.py --csv data/UNSW_NB15_training-set.csv --label-col attack_cat --benign Normal
+.\.venv\Scripts\python.exe generate_figures.py
+```
+
+### 3. SOAR Python API & Threshold Sweep
+
+Run the governed response pipeline programmatically:
+
+```python
+from response_engine import Policy, load_alerts, run_pipeline
+
+alerts_df = load_alerts("alerts.json")
+result = run_pipeline(alerts_df, policy=Policy(auto_threshold=0.90))
+
+print(result.decisions[["id", "source", "confidence", "tier_name", "action"]].head())
+print("Pending human review:", len(result.queue.items))
+print("Active containments:", result.ledger.active_ids())
+```
+
+Evaluate SOAR performance across thresholds (with and without the BDI gate):
+
+```powershell
+.\.venv\Scripts\python.exe -m response_engine.evaluate alerts.json
+.\.venv\Scripts\python.exe -m response_engine.evaluate alerts.json --no-bdi-gate --out results/sweep_no_gate.csv
+```
+
+### 4. Insider Threat / UEBA Scoring
+
+```python
+import pandas as pd
+from insider_threat_engine import InsiderThreatEngine
+
+events = pd.DataFrame([
+    {"event_id": "e1", "timestamp": "2026-01-10 23:15:00", "user": "alice", "event_type": "file"},
+    {"event_id": "e2", "timestamp": "2026-01-10 23:16:00", "user": "alice", "event_type": "device"},
+])
+
+engine = InsiderThreatEngine()
+predictions = engine.predict(events)
+print(predictions[["user", "source", "confidence", "rule_alert", "rule_reasons"]])
+```
+
+---
+
+## Project Structure
+
+```text
+hybrid-siem-soar-engine/
+├── correlation_engine.py          # Hybrid RF + 5 behavioral rules, attribution, schema validation
+├── correlation_pipeline.py        # Multi-seed, drift, ablation, and speed benchmark runner
+├── insider_threat_engine.py       # UEBA feature builder, pre-trained RF inference, 5 rules
+├── generate_figures.py            # Generates matplotlib PNG figures from results/*.csv
+├── schema.json                    # JSON Schema Draft-07 alert contract
+├── alerts.json                    # 100 sample correlation alerts (50 top-conf + 50 random)
+├── sample_alert.json              # Single representative schema-validated alert
+├── requirements.txt               # Python dependencies (streamlit>=1.49.0, scikit-learn, etc.)
+├── .streamlit/config.toml         # Dark theme configuration for Streamlit UI
+├── response_engine/               # Governed SOAR package
+│   ├── policy.py                  # Frozen thresholds (review_floor, auto/hard thresholds, BDI limit)
+│   ├── catalog.py                 # Closed 4-action allow-list (UnknownAction on invalid action)
+│   ├── assets.py                  # Asset criticality registry & BDI helper
+│   ├── adapters.py                # Normalizes correlation JSON/JSONL & insider CSV inputs
+│   ├── engine.py                  # decide_all(), plain-language explain(), audit_jsonl()
+│   ├── ledger.py                  # Transactional execute/revert state machine with StateDrift guard
+│   ├── review_queue.py            # Priority-sorted analyst queue with overflow tracking
+│   ├── feedback.py                # Analyst outcome logger & advisory suggest_threshold()
+│   ├── evaluate.py                # CLI threshold sweep evaluator
+│   └── pipeline.py                # End-to-end run_pipeline() orchestrator
+├── dashboard/                     # Streamlit SOC web interface
+│   ├── app.py                     # Decision log, review queue, rollback ledger, audit export
+│   └── pages/
+│       ├── 1_Correlation.py       # Correlation recall/FPR, drift, and throughput charts
+│       └── 2_Insider_Threat.py    # Pre-scored insider alerts + live CSV upload scoring
+├── models/                        # Serialized insider_threat_model.pkl & feature list
+├── data/                          # Sample insider predictions CSV & pre-scored alerts JSON
+├── results/                       # Benchmark CSVs, speed_table.md, and generated PNG plots
+└── tests/                         # 6 pytest test suites (104 tests total)
+```
+
+---
+
+## SOAR Decision Policy & Safety Guardrails
+
+| Tier | Condition | Action |
+|---|---|---|
+| `LOG_ONLY` | `confidence < 0.50` | Recorded quietly; no action or queue entry |
+| `REVIEW` | `0.50 <= confidence < 0.90` or `BDI > 12` | Queued for analyst approval (capacity 50; overflow surfaced) |
+| `AUTO_SOFT` | `0.90 <= confidence < 0.97` | `rate_limit_flow` (network) or `step_up_mfa` (insider) |
+| `AUTO_HARD` | `confidence >= 0.97` | `block_flow` (network) or `suspend_session` (insider) |
+
+- **Fail-Closed Validation:** `NaN`, missing, or out-of-range (`[0, 1]`) confidence values raise `ValueError` instead of triggering actions.
+- **Ground-Truth Isolation:** `decide_all()` never reads `true_label` or `ground_truth_family`.
+- **Advisory Feedback Only:** `suggest_threshold()` recommends policy adjustments from analyst feedback without mutating live thresholds.
+
+---
+
+## Benchmark Results
+
+Measured on UNSW-NB15 (Intel Pentium Silver N5030 @ 1.10 GHz, 8 GB RAM, CPU-only):
+
+| Metric | Result |
+|---|---|
+| **Recall @ 0.5 threshold** | **97.46%** |
+| **False Positive Rate (FPR)** | **2.26%** |
+| **Throughput (10,000-event batch)** | **93,988.85 events/sec** mean (85,862 – 105,805 range) |
+| **Per-event `predict_proba()` latency** | **9.3 – 11.6 µs** |
+| **Multi-seed stability (seeds 42–46)** | Recall std ≤ **0.0037** |
+| **Schema validation** | **0 errors** across 13,505 continuous events |
+
+---
+
+## Known Limitations
+
+1. **Simulated Containment:** SOAR actions update an in-memory state ledger rather than calling live firewall or identity-provider APIs.
+2. **Simulated Asset Criticality:** When no external inventory CSV is provided via `AssetRegistry.from_csv(...)`, criticality is deterministically hashed from the target identifier.
+3. **Row-Index Time Windows & Single-Event Alerts:** Because UNSW-NB15 lacks wall-clock timestamps, `time_window` uses `basis: "row_index"` and `contributing_event_ids` contains one event per alert.
+4. **Pre-Trained Insider Model:** `InsiderThreatEngine` loads serialized `.pkl` artifacts (pickled with `scikit-learn 1.6.1`, emitting an `InconsistentVersionWarning` under newer versions) and does not yet include an in-repo `.fit()` training routine.
+5. **Sample Bias in `alerts.json`:** `alerts.json` contains the top 50 highest-confidence alerts plus 50 random alerts for quick inspection; use `alerts_full.jsonl` for unbiased evaluation metrics.
+
+---
+
+## Contributing & License
+
+1. Fork the repository and create a feature branch (`git checkout -b feat/your-feature`).
+2. Add or update unit tests under `tests/` and verify the full suite passes (`pytest -v tests/`).
+3. Open a Pull Request describing your changes and test results.
+
+*No `LICENSE` file is currently present in this repository.*
