@@ -38,8 +38,7 @@ flowchart LR
     F --> G
 ```
 
-> **[Screenshot Placeholder — SOC Dashboard Home]**
-> `<!-- TODO: Capture and embed a screenshot or GIF of dashboard/app.py showing the live decision log, analyst queue, and rollback ledger -->`
+![SOC Dashboard Home](docs/soc-dashboard.png)
 
 ---
 
